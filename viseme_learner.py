@@ -15,12 +15,10 @@ Requirements:
 
 import ffmpeg
 import os
-import shutil
-import subprocess
 from allosaurus.app import read_recognizer
 import numpy as np
 import pandas as pd
-from moviepy import VideoFileClip, VideoClip
+from moviepy import VideoFileClip
 import time
 import imageio
 from batch_face import RetinaFace
@@ -30,10 +28,14 @@ from deepface import DeepFace
 from pathlib import Path
 
 class VisemeLearner:
-    def __init__(self, output_folder="outputs"):
+    def __init__(self, output_folder="outputs", silence_threshold=0.5, time_offset=0.05):
         self.output_folder = Path(output_folder)
-        self.silence_threshold = 0.5  # Longer silence threshold for learning
-        self.time_offset = 0.05  # Offset to capture phoneme accurately
+        # Silence threshold: Gap duration (in seconds) to consider as meaningful silence
+        # Research suggests 0.3-0.7s is typical for inter-word pauses in speech
+        self.silence_threshold = silence_threshold
+        # Time offset: Delay to account for articulatory timing (visual lag after acoustic onset)
+        # Typical phoneme articulation takes 50-150ms, so 50ms offset is phonetically motivated
+        self.time_offset = time_offset
         self.model = None
         self.load_mappings()
     
@@ -57,8 +59,8 @@ class VisemeLearner:
         """Extract audio and video from input file"""
         base_name = os.path.splitext(os.path.basename(input_file))[0]
         
-        wav_file = output_dir / "original_video.wav"
-        mp4_file = output_dir / "original_sound.mp4"
+        wav_file = output_dir / "original_audio.wav"
+        mp4_file = output_dir / "original_video.mp4"
         
         print(f"  📄 Extracting audio to: {wav_file.name}")
         ffmpeg.input(input_file).output(str(wav_file), format='wav', loglevel="quiet").run(overwrite_output=True)
@@ -89,7 +91,7 @@ class VisemeLearner:
         
         print(f"  ✅ Found {len(df)} phonemes")
         return df
-    
+
     def add_silence_markers(self, df):
         """Add silence markers between phonemes"""
         start_times = df["start"].to_numpy()
@@ -122,7 +124,7 @@ class VisemeLearner:
         silence_df = pd.DataFrame(silence_entries)
         df = pd.concat([df, silence_df], ignore_index=True)
         return df.sort_values(by='start').reset_index(drop=True)
-    
+
     def extract_frames_for_phonemes(self, video_file, phoneme_df, output_dir):
         """Extract video frames at phoneme timestamps"""
         print(f"  🎞️ Extracting frames for phonemes...")

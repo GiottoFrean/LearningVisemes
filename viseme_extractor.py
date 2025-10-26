@@ -10,10 +10,8 @@ This will create:
     - median_faces/ folder with cartoon reference images
 """
 
-import os
 import sys
 import pandas as pd
-import numpy as np
 from allosaurus.app import read_recognizer
 from pathlib import Path
 
