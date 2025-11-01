@@ -3,10 +3,10 @@
 Simple Batch Viseme Extractor
 
 Usage:
-    python batch_viseme_extractor.py folder_with_wav_files
+    python batch_viseme_extractor.py folder_with_audio_files
 
-This will process all .wav files in the folder and create .json files
-with viseme timing data in the same folder.
+This will process all audio files in the folder (WAV, MP3, MP4, etc.) and create .json files
+with viseme timing data in the same folder. Non-WAV files will be converted to WAV first.
 """
 
 import sys
@@ -15,6 +15,9 @@ import pandas as pd
 import numpy as np
 from allosaurus.app import read_recognizer
 from pathlib import Path
+import ffmpeg
+import tempfile
+import os
 
 
 class BatchVisemeExtractor:
@@ -23,7 +26,21 @@ class BatchVisemeExtractor:
         self.post_silence = 0.5
         self.silence_threshold = 0.15
         self.model = None
+        self.supported_formats = ['.wav', '.mp3', '.mp4', '.avi', '.mov', '.mkv', '.webm', '.mpg', '.mpeg', '.m4a', '.aac', '.flac', '.ogg']
+        self.check_dependencies()
         self.load_mappings()
+    
+    def check_dependencies(self):
+        """Check if required dependencies are available"""
+        try:
+            # Check if ffmpeg is available
+            ffmpeg.probe("dummy")  # This will fail but tells us if ffmpeg is available
+        except ffmpeg.Error:
+            pass  # Expected for dummy input
+        except FileNotFoundError:
+            print("Warning: ffmpeg not found. Only WAV files can be processed.")
+            print("Install ffmpeg to process other audio formats.")
+            self.supported_formats = ['.wav']
     
     def load_mappings(self):
         """Load IPA and viseme mapping tables"""
@@ -56,6 +73,54 @@ class BatchVisemeExtractor:
         if self.model is None:
             print("Loading phoneme recognition model...")
             self.model = read_recognizer()
+    
+    def extract_audio_to_wav(self, input_file, output_wav=None):
+        """Extract audio from any supported format to WAV"""
+        input_path = Path(input_file)
+        
+        # If already WAV, return the original file
+        if input_path.suffix.lower() == '.wav':
+            return str(input_path)
+        
+        # Create temporary WAV file if no output specified
+        if output_wav is None:
+            temp_dir = input_path.parent / "temp"
+            temp_dir.mkdir(exist_ok=True)
+            output_wav = temp_dir / f"{input_path.stem}.wav"
+        else:
+            output_wav = Path(output_wav)
+        
+        print(f"  Converting {input_path.suffix} to WAV...")
+        
+        try:
+            # Use ffmpeg to extract audio to WAV format
+            ffmpeg.input(str(input_path)).output(
+                str(output_wav), 
+                format='wav',
+                acodec='pcm_s16le',  # Standard WAV format
+                ar=16000,  # Sample rate that works well with Allosaurus
+                ac=1,  # Mono channel
+                loglevel="quiet"
+            ).run(overwrite_output=True)
+            
+            return str(output_wav)
+            
+        except Exception as e:
+            raise Exception(f"Failed to convert audio: {e}")
+    
+    def cleanup_temp_wav(self, wav_path, original_path):
+        """Clean up temporary WAV file if it was created"""
+        wav_path = Path(wav_path)
+        original_path = Path(original_path)
+        
+        # Only delete if it's a temporary file (in temp folder and different from original)
+        if (wav_path.parent.name == "temp" and 
+            wav_path != original_path and 
+            wav_path.exists()):
+            try:
+                wav_path.unlink()
+            except Exception:
+                pass  # Ignore cleanup errors
     
     def extract_phonemes(self, wav_path):
         """Extract phonemes with timestamps from audio file"""
@@ -208,9 +273,9 @@ class BatchVisemeExtractor:
         
         return keyframes
     
-    def create_unity_animation_data(self, keyframes, wav_path):
+    def create_unity_animation_data(self, keyframes, audio_path):
         """Create complete animation data for Unity"""
-        wav_path = Path(wav_path)
+        audio_path = Path(audio_path)
         
         # Calculate total duration
         total_duration = 0
@@ -224,11 +289,11 @@ class BatchVisemeExtractor:
         # Create animation metadata
         animation_data = {
             "metadata": {
-                "source_file": wav_path.name,
+                "source_file": audio_path.name,
                 "total_duration": round(total_duration, 3),
                 "total_keyframes": len(keyframes),
                 "unique_visemes": unique_visemes,
-                "created_with": "Batch Viseme Extractor v1.0"
+                "created_with": "Batch Viseme Extractor v1.1"
             },
             "viseme_info": self.viseme_info,
             "keyframes": keyframes
@@ -236,24 +301,27 @@ class BatchVisemeExtractor:
         
         return animation_data
     
-    def process_wav_file(self, wav_path):
-        """Process a single WAV file and save JSON in same folder"""
-        wav_path = Path(wav_path)
+    def process_audio_file(self, audio_path):
+        """Process a single audio file and save JSON in same folder"""
+        audio_path = Path(audio_path)
         
         # Create output JSON path in same folder
-        output_json = wav_path.with_suffix('.json')
+        output_json = audio_path.with_suffix('.json')
         
         try:
-            print(f"Processing: {wav_path.name}")
+            print(f"Processing: {audio_path.name}")
+            
+            # Convert to WAV if necessary
+            wav_path = self.extract_audio_to_wav(audio_path)
             
             # Extract and process phonemes
-            df = self.extract_phonemes(str(wav_path))
+            df = self.extract_phonemes(wav_path)
             df = self.add_silence_transitions(df)
             df = self.map_to_visemes(df)
             
             # Create animation data
             keyframes = self.create_animation_keyframes(df)
-            animation_data = self.create_unity_animation_data(keyframes, wav_path)
+            animation_data = self.create_unity_animation_data(keyframes, audio_path)
             
             # Save to JSON
             with open(output_json, 'w') as f:
@@ -263,35 +331,47 @@ class BatchVisemeExtractor:
             print(f"  Duration: {animation_data['metadata']['total_duration']}s")
             print(f"  Keyframes: {animation_data['metadata']['total_keyframes']}")
             
+            # Clean up temporary WAV file if created
+            self.cleanup_temp_wav(wav_path, audio_path)
+            
             return True
             
         except Exception as e:
             print(f"  Error: {e}")
+            # Clean up temporary WAV file on error
+            try:
+                if 'wav_path' in locals():
+                    self.cleanup_temp_wav(wav_path, audio_path)
+            except:
+                pass
             return False
     
     def process_folder(self, folder_path):
-        """Process all WAV files in a folder"""
+        """Process all supported audio files in a folder"""
         folder_path = Path(folder_path)
         
         if not folder_path.exists():
             print(f"Folder not found: {folder_path}")
             return
         
-        # Find all WAV files
-        wav_files = list(folder_path.glob("*.wav"))
+        # Find all supported audio files
+        audio_files = []
+        for ext in self.supported_formats:
+            audio_files.extend(folder_path.glob(f"*{ext}"))
         
-        if not wav_files:
-            print(f"No .wav files found in: {folder_path}")
+        if not audio_files:
+            print(f"No supported audio files found in: {folder_path}")
+            print(f"Supported formats: {', '.join(self.supported_formats)}")
             return
         
-        print(f"Found {len(wav_files)} WAV files in {folder_path}")
+        print(f"Found {len(audio_files)} audio files in {folder_path}")
         print("=" * 50)
         
         successful = 0
         failed = 0
         
-        for wav_file in sorted(wav_files):
-            if self.process_wav_file(wav_file):
+        for audio_file in sorted(audio_files):
+            if self.process_audio_file(audio_file):
                 successful += 1
             else:
                 failed += 1
@@ -302,12 +382,24 @@ class BatchVisemeExtractor:
         print(f"  Successful: {successful}")
         print(f"  Failed: {failed}")
         print(f"  Output location: {folder_path}")
+        
+        # Clean up any leftover temp directory if empty
+        temp_dir = folder_path / "temp"
+        if temp_dir.exists():
+            try:
+                if not any(temp_dir.iterdir()):  # Check if empty
+                    temp_dir.rmdir()
+            except:
+                pass  # Ignore cleanup errors
 
 
 def main():
     if len(sys.argv) != 2:
-        print("Usage: python batch_viseme_extractor.py <folder_with_wav_files>")
+        print("Usage: python batch_viseme_extractor.py <folder_with_audio_files>")
         print("Example: python batch_viseme_extractor.py AudioFiles/")
+        print()
+        print("Supported formats: WAV, MP3, MP4, AVI, MOV, MKV, WEBM, MPG, MPEG, M4A, AAC, FLAC, OGG")
+        print("Non-WAV files will be automatically converted to WAV for processing.")
         sys.exit(1)
     
     folder_path = sys.argv[1]
