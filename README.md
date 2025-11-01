@@ -1,57 +1,28 @@
-# Viseme Extraction System
+# Viseme Extraction
 
-A simple system for extracting visemes (mouth shapes) from audio for lip-sync animation.
+Extract mouth shapes from audio for lip-sync animation.
 
-## Workflow
+## Usage
 
-### 1. Learning Phase (One-time setup)
-Learn what each viseme looks like by analyzing video recordings:
-
+### 1. Learn visemes (one-time setup)
 ```bash
-# 1. Add video files to raw_recordings/ folder
-#    (videos should show clear facial expressions while speaking)
-
-# 2. Run the learning process
 python viseme_learner.py
 ```
+Add video files to `data/` folder, then run this to create representative face images for each viseme.
 
-This will:
-- Extract phonemes from audio tracks
-- Capture face frames at each phoneme timestamp
-- Do an embedding of the faces in some latent 'face-space'
-- Choose images for each viseme by using the closest to the viseme mean in 'face-space'
-- Save reference images to `outputs/visemes_median/`
-- Those can then be used as a reference when making cartoon lips
-
-### 2. Extraction Phase (Repeated use)
-Extract visemes from any WAV file:
-
+### 2. Extract visemes from audio
 ```bash
-python viseme_extractor.py my_audio.wav
+python batch_viseme_extractor.py folder_with_wav_files
 ```
+Creates JSON files with viseme timing data for Unity animation.
 
-This will:
-- Analyze the audio file
-- Extract phonemes with timestamps
-- Map phonemes to viseme numbers
-- Save results to `my_audio_visemes.csv`
-
-## Output Format
-
-The CSV contains two columns:
-- `start`: Timestamp in seconds
-- `Viseme`: Viseme number (1-14)
-
-Example:
-```csv
-start,Viseme
-0.0,14
-0.1,6
-0.2,8
-0.35,3
-...
+## Output
+JSON with keyframes for each viseme (1-14):
+```json
+{
+  "keyframes": [
+    {"time": 0.0, "viseme": 14, "duration": 0.1},
+    {"time": 0.1, "viseme": 6, "duration": 0.2}
+  ]
+}
 ```
-
-### Configuration
-- `IPA_mappings.csv` - IPA to ARPABET phoneme mappings
-- `Viseme_mappings.csv` - ARPABET to viseme number mappings
